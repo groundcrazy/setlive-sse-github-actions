@@ -1,0 +1,42 @@
+name: SetLive SSE Worker
+
+on:
+  schedule:
+    # Myanmar time (UTC+06:30) converted to UTC.
+    # GitHub Actions cron can be delayed; these are not guaranteed exact start times.
+    - cron: "55 2 * * 1-5"  # 09:25 Myanmar time
+    - cron: "30 4 * * 1-5"  # 11:00 Myanmar time
+    - cron: "25 7 * * 1-5"  # 13:55 Myanmar time
+    - cron: "15 9 * * 1-5"  # 15:45 Myanmar time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setlive-sse-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  run-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run scheduled worker
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SETLIVE_API_KEY: ${{ secrets.SETLIVE_API_KEY }}
+        run: node worker.js

@@ -1,0 +1,14 @@
+{
+  "name": "setlive-sse-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Weekday SetLive SSE worker writing live values to Supabase",
+  "main": "worker.js",
+  "scripts": {
+    "start": "node worker.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.0",
+    "dotenv": "^16.4.7"
+  }
+}
