@@ -62,6 +62,10 @@ function minutesOf(hhmm) {
   return h * 60 + m;
 }
 
+function normalizeLineEndings(text, final = false) {
+  return text.replace(/\r\n/g, "\n").replace(final ? /\r/g : /\r(?!$)/g, "\n");
+}
+
 function getActiveSession(time = getMyanmarTime()) {
   if (["Sat", "Sun"].includes(time.weekday)) return null;
   const now = time.hour * 60 + time.minute;
@@ -142,7 +146,7 @@ async function readSSEStream(response, signal, session) {
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      buffer = normalizeLineEndings(buffer);
 
       let separatorIndex;
       while ((separatorIndex = buffer.indexOf("\n\n")) !== -1) {
@@ -153,6 +157,7 @@ async function readSSEStream(response, signal, session) {
     }
 
     buffer += decoder.decode();
+    buffer = normalizeLineEndings(buffer, true);
     if (buffer.trim()) await processSSEEvent(buffer);
   } finally {
     try { await reader.cancel(); } catch {}
@@ -189,6 +194,7 @@ async function connectSSE(session) {
     console.log("SetLive SSE connected.");
     await updateStatus("connected");
     await readSSEStream(response, controller.signal, session);
+    if (!controller.signal.aborted) await updateStatus("disconnected");
   } finally {
     clearInterval(monitor);
     if (activeController === controller) activeController = null;

@@ -12,7 +12,7 @@
 
 1. Put `worker.js` at the repository root.
 2. Put `setlive-sse.yml` at `.github/workflows/setlive-sse.yml`.
-3. Commit `package.json`. The workflow runs `npm install` to install dependencies. For reproducible builds, you can also run `npm install` locally and commit the generated `package-lock.json`.
+3. Commit both `package.json` and `package-lock.json`. The workflow uses `npm ci` for a reproducible install.
 4. In GitHub: Settings -> Secrets and variables -> Actions -> New repository secret, add:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
