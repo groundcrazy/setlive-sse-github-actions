@@ -1,5 +1,10 @@
 require("dotenv").config();
+
 const { createClient } = require("@supabase/supabase-js");
+
+// ======================================
+// ENVIRONMENT
+// ======================================
 
 const {
   SUPABASE_URL,
@@ -9,31 +14,50 @@ const {
 
 const API_URL =
   "https://setlive.myanmarnode.com/api/v1/twod-result-stream";
+
 const TABLE_NAME = "twod_live_stream";
 const ROW_ID = 1;
-const TIMEZONE = "Asia/Yangon";
-const RECONNECT_DELAY_MS = 5000;
-const SESSION_MONITOR_INTERVAL_MS = 1000;
 
-// Each GitHub Actions run handles the session that is active at launch.
-// Times are Myanmar time (Asia/Yangon), Monday-Friday.
-const SESSIONS = [
-  { name: "SESSION_1", start: "09:25", stop: "09:31" },
-  { name: "SESSION_2", start: "11:00", stop: "12:02" },
-  { name: "SESSION_3", start: "13:55", stop: "14:01" },
-  { name: "SESSION_4", start: "15:45", stop: "16:31" },
+const TIMEZONE = "Asia/Yangon";
+const SESSION_WINDOWS = [
+  { name: "MORNING 09:23-09:31", start: 9 * 60 + 23, end: 9 * 60 + 31 },
+  { name: "MORNING 11:00-12:02", start: 11 * 60, end: 12 * 60 + 2 },
+  { name: "AFTERNOON 13:53-14:01", start: 13 * 60 + 53, end: 14 * 60 + 1 },
+  { name: "AFTERNOON 15:45-16:31", start: 15 * 60 + 45, end: 16 * 60 + 31 },
 ];
+
+const RECONNECT_DELAY_MS = 5000;
+const SESSION_MONITOR_INTERVAL_MS = 5000;
+
+// ======================================
+// VALIDATE ENVIRONMENT
+// ======================================
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !SETLIVE_API_KEY) {
   console.error(
-    "Missing SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, or SETLIVE_API_KEY."
+    "Missing environment variables. Check SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SETLIVE_API_KEY in .env."
   );
   process.exit(1);
 }
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { autoRefreshToken: false, persistSession: false },
-});
+// ======================================
+// SUPABASE CLIENT
+// ======================================
+
+const supabase = createClient(
+  SUPABASE_URL,
+  SUPABASE_SERVICE_ROLE_KEY,
+  {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  }
+);
+
+// ======================================
+// MYANMAR TIME
+// ======================================
 
 function getMyanmarTime() {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -47,211 +71,353 @@ function getMyanmarTime() {
     hourCycle: "h23",
   }).formatToParts(new Date());
 
-  const get = (type) => parts.find((p) => p.type === type)?.value;
+  const get = (type) =>
+    parts.find((part) => part.type === type)?.value;
+
   return {
     date: `${get("year")}-${get("month")}-${get("day")}`,
     hour: Number(get("hour")),
     minute: Number(get("minute")),
     weekday: get("weekday"),
-    text: `${get("hour")}:${get("minute")}`,
   };
 }
 
-function minutesOf(hhmm) {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
+// ======================================
+// BUSINESS DAY CHECK
+// Saturday and Sunday are closed.
+// No SET holiday calendar is used.
+// ======================================
+
+function isBusinessDay(time) {
+  return !["Sat", "Sun"].includes(time.weekday);
 }
 
-function normalizeLineEndings(text, final = false) {
-  return text.replace(/\r\n/g, "\n").replace(final ? /\r/g : /\r(?!$)/g, "\n");
-}
+function findSession(time) {
+  if (!isBusinessDay(time)) {
+    return null;
+  }
 
-function getActiveSession(time = getMyanmarTime()) {
-  if (["Sat", "Sun"].includes(time.weekday)) return null;
-  const now = time.hour * 60 + time.minute;
-  return SESSIONS.find(
-    (s) => now >= minutesOf(s.start) && now < minutesOf(s.stop)
+  const minutes = time.hour * 60 + time.minute;
+  return SESSION_WINDOWS.find(
+    (session) => minutes >= session.start && minutes < session.end
   ) || null;
 }
 
-async function updateStatus(status) {
-  const { error } = await supabase
-    .from(TABLE_NAME)
-    .update({
-      connection_status: status,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", ROW_ID);
+// ======================================
+// CHECK TRADING SESSION
+// Myanmar time, Monday-Friday only
+// ======================================
 
-  if (error) console.error("Status update error:", error.message);
+function isSessionOpen() {
+  return findSession(getMyanmarTime()) !== null;
 }
+
+// ======================================
+// DATABASE STATUS
+// ======================================
+
+async function updateStatus(status) {
+  try {
+    const { error } = await supabase
+      .from(TABLE_NAME)
+      .update({
+        connection_status: status,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ROW_ID);
+
+    if (error) {
+      console.error("Status Error:", error.message);
+    }
+  } catch (error) {
+    console.error("Status Error:", error.message);
+  }
+}
+
+// ======================================
+// SAVE LIVE DATA
+// ======================================
 
 async function saveLiveData(payload) {
-  const liveValue = payload?.data?.live;
-  if (liveValue === undefined || liveValue === null) {
-    console.warn("SSE event has no data.live; skipped.");
-    return;
+  try {
+    const liveValue = payload?.data?.live;
+
+    if (liveValue === undefined || liveValue === null) {
+      console.warn("SSE update received without data.live; skipped.");
+      return;
+    }
+
+    const { error } = await supabase
+      .from(TABLE_NAME)
+      .upsert(
+        {
+          id: ROW_ID,
+          live: String(liveValue),
+          raw_json: payload,
+          connection_status: "connected",
+          updated_at: new Date().toISOString(),
+        },
+        {
+          onConflict: "id",
+        }
+      );
+
+    if (error) {
+      throw error;
+    }
+
+    console.log("2D Live Updated:", liveValue);
+
+  } catch (error) {
+    console.error("Save Error:", error.message);
   }
-
-  const { error } = await supabase
-    .from(TABLE_NAME)
-    .upsert(
-      {
-        id: ROW_ID,
-        live: String(liveValue),
-        raw_json: payload,
-        connection_status: "connected",
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "id" }
-    );
-
-  if (error) console.error("Supabase save error:", error.message);
-  else console.log("2D Live updated:", liveValue);
 }
+
+// ======================================
+// SSE EVENT PARSER
+// ======================================
 
 async function processSSEEvent(eventText) {
   let eventName = "message";
   const dataLines = [];
 
   for (const line of eventText.split("\n")) {
-    if (line.startsWith(":")) continue;
+    if (line.startsWith(":")) {
+      continue;
+    }
+
     if (line.startsWith("event:")) {
       eventName = line.slice(6).trim();
       continue;
     }
-    if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+
+    if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    }
   }
 
-  if (eventName === "ping" || dataLines.length === 0) return;
-  if (eventName !== "update" && eventName !== "message") return;
+  if (eventName === "ping") {
+    console.log("SSE Event: ping");
+    return;
+  }
+
+  if (dataLines.length === 0) {
+    return;
+  }
+
+  if (eventName !== "update" && eventName !== "message") {
+    return;
+  }
 
   try {
-    await saveLiveData(JSON.parse(dataLines.join("\n")));
+    const payload = JSON.parse(dataLines.join("\n"));
+    await saveLiveData(payload);
+
   } catch (error) {
-    console.error("SSE JSON parse error:", error.message);
+    console.error("JSON Parse Error:", error.message);
   }
 }
 
-async function readSSEStream(response, signal, session) {
-  if (!response.body) throw new Error("Empty SSE response");
+// ======================================
+// READ SSE STREAM
+// ======================================
+
+async function readSSEStream(response, signal) {
+  if (!response.body) {
+    throw new Error("Empty SSE response");
+  }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+
   let buffer = "";
 
   try {
-    while (!signal.aborted && getActiveSession()?.name === session.name) {
+    while (!signal.aborted && isSessionOpen()) {
       const { done, value } = await reader.read();
-      if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
-      buffer = normalizeLineEndings(buffer);
+      if (done) {
+        break;
+      }
+
+      buffer += decoder.decode(value, {
+        stream: true,
+      });
+
+      buffer = buffer
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n");
 
       let separatorIndex;
+
       while ((separatorIndex = buffer.indexOf("\n\n")) !== -1) {
         const eventText = buffer.slice(0, separatorIndex);
+
         buffer = buffer.slice(separatorIndex + 2);
+
         await processSSEEvent(eventText);
       }
     }
 
     buffer += decoder.decode();
-    buffer = normalizeLineEndings(buffer, true);
-    if (buffer.trim()) await processSSEEvent(buffer);
+
+    if (buffer.trim()) {
+      await processSSEEvent(buffer);
+    }
+
   } finally {
-    try { await reader.cancel(); } catch {}
-    try { reader.releaseLock(); } catch {}
+    try {
+      await reader.cancel();
+    } catch {
+      // Reader may already be closed.
+    }
+
+    try {
+      reader.releaseLock();
+    } catch {
+      // Lock may already be released.
+    }
   }
 }
 
-let activeController = null;
-let running = true;
+// ======================================
+// CONNECT SSE
+// ======================================
 
-async function connectSSE(session) {
+let activeController = null;
+
+async function connectSSE() {
   const controller = new AbortController();
+
   activeController = controller;
 
-  const monitor = setInterval(() => {
-    if (!running || getActiveSession()?.name !== session.name) {
+  console.log("Connecting to SetLive API...");
+
+  const scheduleMonitor = setInterval(() => {
+    if (!isSessionOpen()) {
+      console.log("Trading session ended. Closing SSE connection...");
       controller.abort();
     }
   }, SESSION_MONITOR_INTERVAL_MS);
 
   try {
-    console.log(`Connecting to SetLive SSE for ${session.name}...`);
     const response = await fetch(API_URL, {
       method: "GET",
+
       headers: {
         "X-API-Key": SETLIVE_API_KEY,
         Accept: "text/event-stream",
         "Cache-Control": "no-cache",
       },
+
       signal: controller.signal,
     });
 
-    if (!response.ok) throw new Error(`SetLive HTTP ${response.status}`);
-    console.log("SetLive SSE connected.");
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    if (!response.body) {
+      throw new Error("Empty SSE response");
+    }
+
+    console.log("SetLive SSE Connected");
+
     await updateStatus("connected");
-    await readSSEStream(response, controller.signal, session);
-    if (!controller.signal.aborted) await updateStatus("disconnected");
+
+    await readSSEStream(response, controller.signal);
+
   } finally {
-    clearInterval(monitor);
-    if (activeController === controller) activeController = null;
+    clearInterval(scheduleMonitor);
+
+    if (activeController === controller) {
+      activeController = null;
+    }
   }
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// ======================================
+// MAIN WORKER
+// ======================================
 
-async function main() {
-  const now = getMyanmarTime();
-  console.log(`Myanmar time: ${now.date} ${now.text} (${now.weekday})`);
+let running = true;
 
-  if (["Sat", "Sun"].includes(now.weekday)) {
-    console.log("Weekend: no SSE connection.");
-    return;
-  }
+const sleep = (ms) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Each scheduled workflow is intended for a session start. Exit if GitHub
-  // starts the job after that session has already ended; do not drift into a
-  // later session and create overlapping workers.
-  const session = getActiveSession();
+async function startWorker() {
+  console.log("================================");
+  console.log("SetLive Scheduled Worker Started");
+  console.log("Timezone: Myanmar (UTC+6:30)");
+  console.log("Trading days: Monday-Friday");
+  console.log("Closed days: Saturday-Sunday");
+  console.log("Schedule: 09:23-09:31, 11:00-12:02");
+  console.log("          13:53-14:01, 15:45-16:31");
+  console.log("================================");
+
+  const time = getMyanmarTime();
+  const session = findSession(time);
+
   if (!session) {
-    console.log("No session is active right now; exiting.");
+    const statusMessage = !isBusinessDay(time)
+      ? "WEEKEND"
+      : "OUTSIDE SCHEDULE";
+
+    console.log(`[${time.date}] ${statusMessage} - Worker exiting.`);
+    await updateStatus("disconnected");
     return;
   }
 
-  console.log(`${session.name} active: ${session.start}-${session.stop} Myanmar time.`);
+  console.log(`[${time.date}] ${session.name} SESSION ACTIVE`);
 
-  while (running && getActiveSession()?.name === session.name) {
+  while (running && findSession(getMyanmarTime())?.name === session.name) {
     try {
-      await connectSSE(session);
+      await connectSSE();
     } catch (error) {
-      if (!running || error.name === "AbortError") break;
-      console.error("SSE connection error:", error.message);
+      if (!running || error.name === "AbortError") {
+        break;
+      }
+
+      console.error("SSE Error:", error.message);
       await updateStatus("disconnected");
     }
 
-    if (running && getActiveSession()?.name === session.name) {
-      console.log(`Reconnecting in ${RECONNECT_DELAY_MS / 1000}s...`);
+    if (running && findSession(getMyanmarTime())?.name === session.name) {
+      console.log("Reconnecting in 5 seconds...");
       await sleep(RECONNECT_DELAY_MS);
     }
   }
 
   await updateStatus("disconnected");
-  console.log(`${session.name} ended. Worker exiting.`);
+  console.log(`${session.name} session ended. Worker stopped.`);
 }
 
+// ======================================
+// GRACEFUL SHUTDOWN
+// ======================================
+
 function shutdown(signal) {
-  console.log(`Received ${signal}; shutting down.`);
+  if (!running) {
+    return;
+  }
+
+  console.log(`Received ${signal}. Shutting down...`);
+
   running = false;
-  if (activeController) activeController.abort();
+
+  if (activeController) {
+    activeController.abort();
+  }
 }
+
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-main().catch(async (error) => {
-  console.error("Fatal worker error:", error);
-  try { await updateStatus("disconnected"); } catch {}
-  process.exitCode = 1;
+// ======================================
+// START WORKER
+// ======================================
+
+startWorker().catch((error) => {
+  console.error("Fatal Error:", error);
+  process.exit(1);
 });
