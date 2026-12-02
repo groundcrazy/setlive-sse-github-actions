@@ -21,7 +21,7 @@ const ROW_ID = 1;
 const TIMEZONE = "Asia/Yangon";
 
 const SESSION_WINDOWS = [
-  { name: "MORNING 09:23-09:31", start: 9 * 60 + 23, end: 9 * 60 + 31 },
+  { name: "MORNING 08:23-09:31", start: 8 * 60 + 23, end: 9 * 60 + 31 },
   { name: "MORNING 11:00-12:01", start: 11 * 60, end: 12 * 60 + 1 },
   { name: "AFTERNOON 13:55-14:01", start: 13 * 60 + 55, end: 14 * 60 + 1 },
   { name: "AFTERNOON 15:00-16:31", start: 15 * 60, end: 16 * 60 + 31 },
