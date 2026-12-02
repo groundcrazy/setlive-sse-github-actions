@@ -11,7 +11,7 @@ on:
 
 permissions:
   contents: read
-
+  
 concurrency:
   group: setlive-sse-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
