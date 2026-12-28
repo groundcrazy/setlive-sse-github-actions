@@ -3,13 +3,14 @@ name: SetLive SSE Worker
 on:
   schedule:
     # Myanmar Time (UTC+06:30), Monday-Friday
-    - cron: "30 3 * * 1-5" # 10:00 AM
-    - cron: "30 7 * * 1-5" # 02:00 PM
+    - cron: "0 5 * * 1-5" # 11:30 AM Myanmar Time
+    - cron: "0 9 * * 1-5" # 03:30 PM Myanmar Time
+
   workflow_dispatch:
 
 permissions:
   contents: read
-  
+
 concurrency:
   group: setlive-sse-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -18,6 +19,7 @@ jobs:
   run-worker:
     runs-on: ubuntu-latest
     timeout-minutes: 100
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
