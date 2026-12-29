@@ -7,6 +7,7 @@ on:
     - cron: "0 9 * * 1-5" # 03:30 PM Myanmar Time
 
   workflow_dispatch:
+
 permissions:
   contents: read
 
@@ -31,6 +32,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Display UTC and Myanmar time for debugging
+      - name: Show current time
+        run: |
+          echo "UTC:"
+          date -u
+
+          echo "Yangon:"
+          TZ=Asia/Yangon date
 
       - name: Run SetLive worker
         run: node worker.js
